@@ -1,0 +1,78 @@
+name: VNTS Fly build and deploy
+on:
+  push:
+    branches: [fly-v1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vnts-fly-v1
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate deployment configuration
+        run: |
+          sh -n entrypoint.sh
+          python3 - <<'PY'
+          import tomllib
+          with open("fly.toml", "rb") as f:
+              config = tomllib.load(f)
+          assert config["primary_region"] == "iad"
+          assert {s["protocol"] for s in config["services"]} == {"tcp", "udp"}
+          assert all(s["internal_port"] == 29872 and s["ports"][0]["port"] == 29872 for s in config["services"])
+          assert all(s["auto_stop_machines"] == "off" for s in config["services"])
+          PY
+      - name: Build container
+        run: docker build -t vnts-fly:ci .
+      - name: Verify version and startup
+        run: |
+          docker run --rm --entrypoint /opt/vnts/vnts vnts-fly:ci --version | grep '1.2.12'
+          if docker run --rm vnts-fly:ci; then
+            echo "Missing token should fail startup" >&2
+            exit 1
+          fi
+          docker run -d --name vnts-ci --network host -e VNT_TOKEN=ci-only-1234567890abcdef -e VNT_UDP_BIND=127.0.0.1 vnts-fly:ci
+          trap 'docker logs vnts-ci; docker rm -f vnts-ci' EXIT
+          python3 - <<'PY'
+          import socket, time, subprocess
+          port = 29872
+          for _ in range(60):
+              try:
+                  with socket.create_connection(("127.0.0.1", port), timeout=1):
+                      pass
+                  break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("TCP service did not start")
+          udp6 = subprocess.check_output(["docker", "exec", "vnts-ci", "cat", "/proc/net/udp6"], text=True)
+          # On Linux, IPv4-mapped 127.0.0.1 appears in /proc/net/udp6 in little-endian words.
+          expected = f"0000000000000000FFFF00000100007F:{port:04X}"
+          assert any(line.split()[1] == expected for line in udp6.splitlines()[1:] if line.split()), udp6
+          PY
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/fly-v1' && vars.ENABLE_FLY_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Validate Fly configuration
+        run: flyctl config validate --config fly.toml
+      - name: Deploy one Machine
+        run: flyctl deploy --config fly.toml --remote-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
