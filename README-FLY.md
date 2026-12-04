@@ -4,7 +4,7 @@
 
 ## 首次部署（Fly.io 网页）
 
-1. 在 Launch from GitHub 选择 cycy123-jj/vnts、fly-v1，应用名 cycy-vnts（若重名，先同步修改 fly.toml 的 app）。Region iad，Internal port 29872，shared-cpu-1x，256MB，数据库不选，Working directory 留空或 .，Config path fly.toml。
+1. 在 Launch from GitHub 选择 cycy123-jj/vnts、fly-v1，应用名 cyvnts（若重名，先同步修改 fly.toml 的 app）。Region iad，Internal port 29872，shared-cpu-1x，256MB，数据库不选，Working directory 留空或 .，Config path fly.toml。
 2. 通过 Fly Secrets 注入 VNT_TOKEN（自行生成至少 16 字符的随机强令牌）；不要提交到公开仓库。若页面不能安全设置 secret，先创建应用，再通过 CLI 设置 secret，最后部署。
 3. 确认部署使用仓库 fly.toml，而不是默认 HTTP 8080 配置。如果网页不能保留 TCP/UDP 服务配置或限制为单台 Machine，使用下方 CLI 方式。
 4. Networking 中确认独立公网 IPv4，UDP 需要独立 IPv4，且对外端口与内部端口均为 29872。检查 Machines 只有一台、没有自动休眠。若多于一台，立即缩容。部署后再开启 Fly GitHub 集成自动部署；不要同时启用下方 GitHub Actions 的部署任务。
@@ -15,14 +15,14 @@
 git clone -b fly-v1 https://github.com/cycy123-jj/vnts.git
 cd vnts
 fly auth login
-fly apps create cycy-vnts
-fly ips allocate-v4 -a cycy-vnts
-fly secrets set "VNT_TOKEN=替换为自己的随机强令牌" -a cycy-vnts
-fly deploy --remote-only --ha=false -a cycy-vnts
-fly scale count 1 -a cycy-vnts
-fly status -a cycy-vnts
-fly ips list -a cycy-vnts
-fly logs -a cycy-vnts
+fly apps create cyvnts
+fly ips allocate-v4 -a cyvnts
+fly secrets set "VNT_TOKEN=替换为自己的随机强令牌" -a cyvnts
+fly deploy --remote-only --ha=false -a cyvnts
+fly scale count 1 -a cyvnts
+fly status -a cyvnts
+fly ips list -a cyvnts
+fly logs -a cyvnts
 ```
 
 应用已创建时跳过 apps create；已有独立 IPv4 时跳过 allocate-v4。不要重复分配 IP。应用名变更时同步替换命令及 fly.toml。独立 IPv4 会计费，部署前确认额度与预算。
@@ -39,8 +39,11 @@ fly logs -a cycy-vnts
 
 每次推送 fly-v1 或手动触发 Actions，会构建 Docker 镜像并检查版本、缺少令牌时拒绝启动、TCP 监听和 IPv4 映射 UDP 绑定。该检查不代表真实 VNT 协议或 Fly 公网 UDP 已测试。
 
-默认只构建验证，不主动部署产生费用。如选择 GitHub Actions 自动发布：先创建 Fly 应用并配置密钥、独立 IPv4，然后创建应用专用部署 token（fly tokens create deploy -a cycy-vnts），在 GitHub Settings > Secrets and variables > Actions 添加 FLY_API_TOKEN secret 和 ENABLE_FLY_DEPLOY=true variable。后续推送才会自动发布，使用 --ha=false，避免首次部署自动创建高可用副本。关闭 Fly.io 自带自动部署，防止重复发布。
+默认只构建验证，不主动部署产生费用。如选择 GitHub Actions 自动发布：先创建 Fly 应用并配置密钥、独立 IPv4，然后创建应用专用部署 token（fly tokens create deploy -a cyvnts），在 GitHub Settings > Secrets and variables > Actions 添加 FLY_API_TOKEN secret 和 ENABLE_FLY_DEPLOY=true variable。后续推送才会自动发布，使用 --ha=false，避免首次部署自动创建高可用副本。关闭 Fly.io 自带自动部署，防止重复发布。
 
 ## 费用及限制
 
 每月 $5 免费用量（以实际账户计划为准），超出后可能自动计费，不是硬上限。单台机器、256 MB、无数据库、无持久卷；独立 IPv4、流量和构建等可能计费。测试结束可删除 Fly app（含机器），并检查独立 IP 是否已释放。仅停止机器仍可能产生费用。Fly UDP 不支持公开 IPv6，且路径 MTU 可能更小。建议从 1280 MTU 进行对比测试（如客户端支持），不是强制设置。公网通信质量必须在两端实测。
+
+## 网页部署出现 HTTPS 检查失败
+Fly Launch from GitHub 可能自动创建 flyio-new-files 分支并插入 [http_service]，不要合并该分支。VNTS 不提供 HTTP 首页；请使用 fly-v1 分支现有 fly.toml，通过 `fly deploy -a cyvnts --remote-only --ha=false` 更新已创建的应用，不要重复创建应用。先查看 `fly status -a cyvnts`、`fly logs -a cyvnts`、`fly ips list -a cyvnts`、`fly secrets list -a cyvnts`，确认机器、密钥和独立 IPv4 后，再用 VNT 客户端测试 29872。
