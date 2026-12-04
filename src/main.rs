@@ -191,6 +191,7 @@ async fn main() {
 
     let white_token = args
         .white_token
+        .or_else(|| std::env::var("VNT_TOKEN").ok().filter(|v| !v.is_empty()).map(|v| vec![v]))
         .map(|white_token| HashSet::from_iter(white_token.into_iter()));
     println!("token白名单已启用: {}", white_token.is_some());
     let gateway = if let Some(gateway) = args.gateway {
