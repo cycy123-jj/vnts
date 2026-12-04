@@ -85,15 +85,12 @@ impl Debug for ConfigInfo {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConfigInfo")
             .field("port", &self.port)
-            .field("white_token", &self.white_token)
+            .field("white_token_enabled", &self.white_token.is_some())
             .field("gateway", &self.gateway)
             .field("broadcast", &self.broadcast)
             .field("netmask", &self.netmask)
             .field("check_finger", &self.check_finger)
-            .field(
-                "wg_secret_key",
-                &general_purpose::STANDARD.encode(&self.wg_secret_key),
-            )
+            
             .field(
                 "wg_public_key",
                 &general_purpose::STANDARD.encode(&self.wg_public_key),
@@ -195,7 +192,7 @@ async fn main() {
     let white_token = args
         .white_token
         .map(|white_token| HashSet::from_iter(white_token.into_iter()));
-    println!("token白名单: {:?}", white_token);
+    println!("token白名单已启用: {}", white_token.is_some());
     let gateway = if let Some(gateway) = args.gateway {
         match gateway.parse::<Ipv4Addr>() {
             Ok(ip) => ip,
@@ -358,7 +355,24 @@ fn create_tcp(port: u16) -> io::Result<std::net::TcpListener> {
 }
 
 fn create_udp(port: u16) -> io::Result<std::net::UdpSocket> {
-    let address: std::net::SocketAddr = format!("[::]:{}", port).parse().unwrap();
+    // Fly's UDP forwarding requires replies to originate from fly-global-services.
+    // Preserve the existing dual-stack socket and IPv4-mapped address semantics.
+    let address: std::net::SocketAddr = match std::env::var("VNT_UDP_BIND") {
+        Ok(host) => {
+            use std::net::ToSocketAddrs;
+            let ipv4 = (host.as_str(), port)
+                .to_socket_addrs()?
+                .find_map(|addr| match addr {
+                    std::net::SocketAddr::V4(v4) => Some(*v4.ip()),
+                    _ => None,
+                })
+                .ok_or_else(|| io::Error::new(io::ErrorKind::AddrNotAvailable, "VNT_UDP_BIND has no IPv4 address"))?;
+            std::net::SocketAddr::new(ipv4.to_ipv6_mapped().into(), port)
+        }
+        Err(std::env::VarError::NotPresent) => std::net::SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), port),
+        Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidInput, e)),
+    };
+    println!("UDP bind: {}", address);
     let socket = io_convert(
         socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::DGRAM, None),
         |e| format!("new IPV6 DGRAM {:?}", e),
