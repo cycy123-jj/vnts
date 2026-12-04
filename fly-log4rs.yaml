@@ -1,0 +1,10 @@
+appenders:
+  stderr:
+    kind: console
+    target: stderr
+    encoder:
+      pattern: "{d} {l} {M}: {m}{n}"
+root:
+  level: error
+  appenders:
+    - stderr
